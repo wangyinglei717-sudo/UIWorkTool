@@ -11,37 +11,41 @@ const getApiKey = (): string => {
   }
 };
 
-// 封装 AI 实例获取，确保每次调用都能拿到最新的配置
+// 封装 AI 实例获取
 const getAIInstance = () => new GoogleGenAI({ apiKey: getApiKey() });
 
 export const analyzeGDD = async (text: string): Promise<GDDPoint[]> => {
   const ai = getAIInstance();
+  // 使用 gemini-3-pro-preview 应对复杂推理任务，提升 JSON 返回的稳定性
   const response = await ai.models.generateContent({
-    model: 'gemini-3-flash-preview',
-    contents: `分析以下游戏策划文档(GDD)片段。
-    1. 识别关键的UI/UX功能点。
-    2. 针对每个功能点，识别潜在的交互设计或落地实现问题（风险）。
-    请务必使用中文返回。
+    model: 'gemini-3-pro-preview',
+    contents: `你是一个资深游戏交互设计师，请深度分析以下游戏策划文档(GDD)片段：
     
-    Format the output as a JSON array of GDDPoint objects.
-    GDD snippet: ${text}`,
+    1. 提取出所有核心的UI/UX功能模块（不少于3个）。
+    2. 针对每个功能模块，基于交互可用性、开发落地难度、用户认知负荷三个维度，识别出具体的风险点。
+    3. 请务必使用中文返回，并确保输出符合严格的 JSON 格式。
+
+    待分析文本：
+    ${text}`,
     config: {
       responseMimeType: "application/json",
+      // 设置较高的 Token 限制，防止大型 JSON 被截断导致解析错误
+      maxOutputTokens: 4096,
       responseSchema: {
         type: Type.ARRAY,
         items: {
           type: Type.OBJECT,
           properties: {
             id: { type: Type.STRING },
-            title: { type: Type.STRING, description: "功能点名称" },
-            description: { type: Type.STRING, description: "功能简述" },
+            title: { type: Type.STRING, description: "功能模块标题" },
+            description: { type: Type.STRING, description: "功能的详细描述" },
             potentialIssues: {
               type: Type.ARRAY,
               items: {
                 type: Type.OBJECT,
                 properties: {
                   id: { type: Type.STRING },
-                  issue: { type: Type.STRING, description: "问题描述" },
+                  issue: { type: Type.STRING, description: "识别出的风险点或交互问题" },
                   riskLevel: { type: Type.STRING, description: "风险等级: Low, Medium, High" }
                 },
                 required: ["id", "issue", "riskLevel"]
@@ -55,10 +59,14 @@ export const analyzeGDD = async (text: string): Promise<GDDPoint[]> => {
   });
 
   try {
-    return JSON.parse(response.text || '[]');
+    const responseText = response.text || '[]';
+    // 移除可能存在的 Markdown 代码块标记（防御性处理）
+    const jsonStr = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
+    return JSON.parse(jsonStr);
   } catch (e) {
-    console.error("Failed to parse GDD analysis response", e);
-    return [];
+    console.error("Failed to parse GDD analysis response:", e);
+    // 如果解析失败，尝试返回一个更基础的结构或抛出更清晰的错误
+    throw new Error("AI 返回数据格式异常，请尝试精简文档内容后重试。");
   }
 };
 
@@ -66,7 +74,8 @@ export const getOptimizationSuggestion = async (issue: string): Promise<string> 
   const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
-    contents: `针对以下游戏UI/UX交互问题: "${issue}"，提供一个简洁的交互设计优化建议。侧重于可用性、清晰度和开发可行性。请使用中文回复。`,
+    contents: `你是一个资深游戏交互设计师。针对以下具体的交互风险点: "${issue}"，请给出一个具有实操性的优化设计方案。
+    要求：侧重于减少用户点击路径、优化信息密度、提升视觉反馈。请使用中文，150字以内。`,
   });
   return response.text || "暂无建议。";
 };
@@ -75,10 +84,8 @@ export const listCompetitors = async (gddSummary: string): Promise<Competitor[]>
   const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
-    contents: `根据这些游戏功能: "${gddSummary}"，列出3-4个相关的头部竞品游戏。
-    包括它们的名称、类型和核心UI特色。请使用中文返回。
-    
-    Format as JSON array of Competitor objects.`,
+    contents: `根据本项目的核心功能点: "${gddSummary}"，检索并推荐3个具有代表性的头部竞品游戏。
+    包括名称、游戏类型、以及它们在UI/UX方面的标杆级设计特色。请使用中文。`,
     config: {
       responseMimeType: "application/json",
       responseSchema: {
@@ -95,25 +102,29 @@ export const listCompetitors = async (gddSummary: string): Promise<Competitor[]>
       }
     }
   });
-  return JSON.parse(response.text || '[]');
+  try {
+    return JSON.parse(response.text || '[]');
+  } catch (e) {
+    return [];
+  }
 };
 
 export const analyzeCompetitorFeature = async (competitorName: string, features: string[]): Promise<string> => {
   const ai = getAIInstance();
   const response = await ai.models.generateContent({
-    model: 'gemini-3-flash-preview',
-    contents: `请对游戏 "${competitorName}" 的以下功能进行深度 UI/UX 竞品分析：${features.join(', ')}。
+    model: 'gemini-3-pro-preview',
+    contents: `请对游戏 "${competitorName}" 的以下核心交互进行深度拆解分析：${features.join(', ')}。
     
     请严格按照以下五个维度进行对比分析，并输出结构化的 Markdown 报告（优先使用表格）：
-    1. **交互路径**：竞品的操作步骤是怎样的？（简述步骤）
-    2. **布局模式**：竞品采用了什么样的导航结构和页面布局？
-    3. **亮点提取**：有哪些微交互或体验细节做得特别好？
-    4. **缺点/痛点**：用户在使用竞品该功能时可能遇到的摩擦点是什么？
-    5. **借鉴建议**：基于以上分析，我们的设计应该如何差异化或优化？
+    1. **交互路径**：详细的操作流是怎样的？
+    2. **布局模式**：导航结构、信息分区、视觉重心。
+    3. **亮点提取**：动效细节、体验直觉设计、情感化反馈。
+    4. **缺点/痛点**：操作冗余、学习曲线、视觉干扰。
+    5. **借鉴建议**：我们项目该如何规避其缺点并实现设计跨越。
     
-    请使用中文返回。`,
+    请使用中文回复。`,
   });
-  return response.text || "无法获取分析数据。";
+  return response.text || "详细分析数据获取失败。";
 };
 
 export const generatePrototype = async (gddPoints: GDDPoint[]): Promise<PrototypeScreen[]> => {
@@ -121,9 +132,8 @@ export const generatePrototype = async (gddPoints: GDDPoint[]): Promise<Prototyp
   const summary = gddPoints.map(p => p.title).join(', ');
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
-    contents: `为包含以下功能的项目创建低保真交互原型布局方案: ${summary}。
-    返回一个包含2个关键界面的JSON数组（例如：主大厅、关卡内界面）。
-    每个界面包含具有相对坐标(0-100)和尺寸的元素。请将元素名称（label）设为中文。`,
+    contents: `基于这些策划功能模块: ${summary}，设计2个核心界面的交互原型布局方案。
+    返回包含组件相对坐标和尺寸的JSON。元素名称请使用中文。`,
     config: {
       responseMimeType: "application/json",
       responseSchema: {
@@ -156,7 +166,11 @@ export const generatePrototype = async (gddPoints: GDDPoint[]): Promise<Prototyp
       }
     }
   });
-  return JSON.parse(response.text || '[]');
+  try {
+    return JSON.parse(response.text || '[]');
+  } catch (e) {
+    return [];
+  }
 };
 
 export const assessUsability = async (imageBase64: string): Promise<string> => {
@@ -166,11 +180,11 @@ export const assessUsability = async (imageBase64: string): Promise<string> => {
     contents: {
       parts: [
         { inlineData: { mimeType: 'image/png', data: imageBase64 } },
-        { text: "评估这张游戏UI截图的可用性问题。关注点：信息层级、对比度、按钮尺寸、可读性和一致性。请提供一份中文的问题清单及对应的优化建议。" }
+        { text: "作为UI/UX专家，请审计这张游戏界面的可用性问题。请列出：视觉噪声、交互层级混乱、文案引导不清、操作区域大小问题，并给出改进建议。" }
       ]
     }
   });
-  return response.text || "评估失败。";
+  return response.text || "可用性评估任务超时或失败。";
 };
 
 export const generateStyleReference = async (theme: string): Promise<string> => {
@@ -178,7 +192,7 @@ export const generateStyleReference = async (theme: string): Promise<string> => 
   const response = await ai.models.generateContent({
     model: 'gemini-2.5-flash-image',
     contents: {
-      parts: [{ text: `A high-quality 4K game UI moodboard and visual style reference for a ${theme} themed game. Consistent aesthetic, sleek typography, futuristic buttons, and motion blur effects.` }]
+      parts: [{ text: `A professional game UI/UX style guide board for a ${theme} game. Clean layout, typography system, state transitions (normal, hover, active), high contrast, cinematic lighting, 8k resolution, flat or skeuomorphic elements as requested.` }]
     },
     config: {
         imageConfig: {
