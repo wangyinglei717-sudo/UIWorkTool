@@ -14,10 +14,13 @@ import {
   AlertCircle,
   Download,
   Upload,
+  FileUp,
+  FileSearch,
   Image as ImageIcon
 } from 'lucide-react';
 import { WorkflowStage, GDDPoint, GDDProblem, Competitor, PrototypeScreen } from './types';
 import * as gemini from './services/geminiService';
+import mammoth from 'mammoth';
 
 const App: React.FC = () => {
   const [currentStage, setCurrentStage] = useState<WorkflowStage>(WorkflowStage.GDD_ANALYSIS);
@@ -46,14 +49,54 @@ const App: React.FC = () => {
   const [isGeneratingStyle, setIsGeneratingStyle] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const gddFileInputRef = useRef<HTMLInputElement>(null);
 
   // Handlers
   const handleAnalyzeGDD = async () => {
     if (!gddText.trim()) return;
     setIsAnalyzing(true);
-    const results = await gemini.analyzeGDD(gddText);
-    setGddPoints(results);
-    setIsAnalyzing(false);
+    try {
+      const results = await gemini.analyzeGDD(gddText);
+      setGddPoints(results);
+    } catch (error) {
+      console.error("分析失败:", error);
+      alert("分析过程中出现错误，请检查网络或稍后再试。");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const handleGDDFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // 处理 Word .docx 文件
+    if (file.name.toLowerCase().endsWith('.docx')) {
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await mammoth.extractRawText({ arrayBuffer });
+        setGddText(result.value);
+      } catch (err) {
+        console.error("Word 文件解析失败:", err);
+        alert("Word (.docx) 文件解析失败，请检查文件是否损坏，或尝试直接复制文字内容。");
+      }
+    } 
+    // 处理旧版 .doc 文件
+    else if (file.name.toLowerCase().endsWith('.doc')) {
+      alert("暂不支持旧版 .doc 格式，请将其另存为 .docx 格式后再行导入，或直接复制文字内容。");
+    }
+    // 处理纯文本文件 (.txt, .md)
+    else {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const text = event.target?.result as string;
+        setGddText(text);
+      };
+      reader.readAsText(file);
+    }
+    
+    // 重置 input 以便下次选择同一文件时触发 change
+    if (gddFileInputRef.current) gddFileInputRef.current.value = '';
   };
 
   const handleGetSuggestion = async (pointId: string, problemId: string) => {
@@ -72,19 +115,32 @@ const App: React.FC = () => {
     const problem = gddPoints.find(p => p.id === pointId)?.potentialIssues.find(pi => pi.id === problemId);
     if (!problem) return;
 
-    const suggestion = await gemini.getOptimizationSuggestion(problem.issue);
-
-    setGddPoints(prev => prev.map(p => {
-      if (p.id === pointId) {
-        return {
-          ...p,
-          potentialIssues: p.potentialIssues.map(pi => 
-            pi.id === problemId ? { ...pi, suggestion, isGeneratingSuggestion: false } : pi
-          )
-        };
-      }
-      return p;
-    }));
+    try {
+      const suggestion = await gemini.getOptimizationSuggestion(problem.issue);
+      setGddPoints(prev => prev.map(p => {
+        if (p.id === pointId) {
+          return {
+            ...p,
+            potentialIssues: p.potentialIssues.map(pi => 
+              pi.id === problemId ? { ...pi, suggestion, isGeneratingSuggestion: false } : pi
+            )
+          };
+        }
+        return p;
+      }));
+    } catch (e) {
+      setGddPoints(prev => prev.map(p => {
+        if (p.id === pointId) {
+          return {
+            ...p,
+            potentialIssues: p.potentialIssues.map(pi => 
+              pi.id === problemId ? { ...pi, isGeneratingSuggestion: false } : pi
+            )
+          };
+        }
+        return p;
+      }));
+    }
   };
 
   const handleStartCompetitiveAnalysis = async () => {
@@ -181,7 +237,7 @@ const App: React.FC = () => {
         <div className="mt-auto pt-6 border-t border-slate-800">
           <div className="bg-slate-800/50 rounded-xl p-4">
             <p className="text-xs text-slate-500 mb-1">当前项目</p>
-            <p className="text-sm font-semibold text-slate-300">Nova Star: Origins</p>
+            <p className="text-sm font-semibold text-slate-300">未命名项目</p>
           </div>
         </div>
       </aside>
@@ -202,31 +258,61 @@ const App: React.FC = () => {
           {/* STAGE 1: GDD ANALYSIS */}
           {currentStage === WorkflowStage.GDD_ANALYSIS && (
             <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-              <section className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
-                <div className="p-6 border-b border-slate-800 flex justify-between items-center">
+              <section className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-2xl">
+                <div className="p-6 border-b border-slate-800 flex justify-between items-center bg-slate-900/50">
                   <h3 className="font-semibold text-lg flex items-center gap-2">
-                    <Plus size={20} className="text-indigo-400" />
-                    导入策划需求文档
+                    <FileText size={20} className="text-indigo-400" />
+                    需求文档导入与分析
                   </h3>
-                  <div className="flex gap-2">
-                    <button onClick={() => setGddText('')} className="text-sm text-slate-500 hover:text-slate-300">清空</button>
+                  <div className="flex gap-4">
+                    <input 
+                      type="file" 
+                      ref={gddFileInputRef} 
+                      onChange={handleGDDFileUpload} 
+                      className="hidden" 
+                      accept=".txt,.md,.doc,.docx"
+                    />
+                    <button 
+                      onClick={() => gddFileInputRef.current?.click()}
+                      className="text-sm text-indigo-400 flex items-center gap-1.5 hover:text-indigo-300 transition-colors"
+                    >
+                      <Upload size={16} /> 导入 Word/文本
+                    </button>
+                    <button 
+                      onClick={() => { setGddText(''); setGddPoints([]); }} 
+                      className="text-sm text-slate-500 hover:text-slate-300 transition-colors"
+                    >
+                      清空文本
+                    </button>
                   </div>
                 </div>
                 <div className="p-6">
                   <textarea 
                     value={gddText}
                     onChange={(e) => setGddText(e.target.value)}
-                    placeholder="在此处粘贴您的游戏功能文档或需求描述文字..."
-                    className="w-full h-48 bg-slate-950 border border-slate-800 rounded-xl p-4 text-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all resize-none mono text-sm"
+                    placeholder="在此处粘贴您的游戏策划文档、交互需求或直接点击上方“导入 Word/文本”..."
+                    className="w-full h-64 bg-slate-950 border border-slate-800 rounded-xl p-6 text-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all resize-none mono text-sm leading-relaxed"
                   />
-                  <div className="mt-4 flex justify-end">
+                  <div className="mt-6 flex justify-between items-center">
+                    <p className="text-xs text-slate-500 italic">
+                      支持 .docx, .txt, .md。已集成解析引擎修复二进制乱码问题。
+                    </p>
                     <button 
                       onClick={handleAnalyzeGDD}
                       disabled={isAnalyzing || !gddText.trim()}
-                      className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-6 py-2.5 rounded-xl font-medium flex items-center gap-2 transition-all shadow-lg shadow-indigo-900/20"
+                      className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-8 py-3 rounded-xl font-bold flex items-center gap-3 transition-all shadow-xl shadow-indigo-900/40"
                     >
-                      {isAnalyzing ? <Loader2 className="animate-spin" size={20} /> : <Send size={20} />}
-                      开始文档分析
+                      {isAnalyzing ? (
+                        <>
+                          <Loader2 className="animate-spin" size={20} />
+                          <span>正在解析核心交互点...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send size={20} />
+                          <span>开始文档分析</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -234,43 +320,55 @@ const App: React.FC = () => {
 
               {gddPoints.length > 0 && (
                 <div className="space-y-6">
-                  <h4 className="text-slate-400 font-medium uppercase tracking-wider text-xs px-2">分析结果与潜在风险点</h4>
+                  <div className="flex items-center justify-between px-2">
+                    <h4 className="text-slate-400 font-bold uppercase tracking-widest text-xs">分析报告：已识别 {gddPoints.length} 个功能模块</h4>
+                  </div>
                   {gddPoints.map((point) => (
-                    <div key={point.id} className="bg-slate-900 rounded-2xl border border-slate-800 p-6 hover:border-indigo-500/50 transition-colors">
+                    <div key={point.id} className="bg-slate-900 rounded-2xl border border-slate-800 p-6 hover:border-indigo-500/50 transition-all shadow-lg">
                       <div className="flex justify-between items-start mb-4">
-                        <div>
-                          <h5 className="text-lg font-bold text-white mb-1">{point.title}</h5>
-                          <p className="text-slate-400 text-sm leading-relaxed">{point.description}</p>
+                        <div className="flex-1">
+                          <h5 className="text-xl font-bold text-white mb-2 flex items-center gap-2">
+                            <span className="w-1.5 h-6 bg-indigo-500 rounded-full"></span>
+                            {point.title}
+                          </h5>
+                          <p className="text-slate-400 text-sm leading-relaxed bg-slate-950/50 p-3 rounded-lg border border-slate-800/50">{point.description}</p>
                         </div>
-                        <span className="bg-slate-800 text-slate-300 text-[10px] px-2 py-1 rounded-md border border-slate-700">核心模块</span>
                       </div>
                       
-                      <div className="space-y-3 mt-6">
+                      <div className="space-y-4 mt-6">
+                        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-tighter">交互及落地风险点评估</p>
                         {point.potentialIssues.map((issue) => (
-                          <div key={issue.id} className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-                            <div className="flex justify-between items-center mb-3">
-                              <div className="flex items-center gap-2">
-                                <AlertCircle size={16} className={issue.riskLevel === 'High' ? 'text-red-400' : 'text-amber-400'} />
-                                <span className="text-sm font-medium text-slate-300">{issue.issue}</span>
+                          <div key={issue.id} className="bg-slate-950 border border-slate-800/80 rounded-xl p-5 group">
+                            <div className="flex justify-between items-center gap-4">
+                              <div className="flex items-center gap-3 flex-1">
+                                <div className={`p-1.5 rounded-lg ${
+                                  issue.riskLevel === 'High' ? 'bg-red-500/10 text-red-500' : (issue.riskLevel === 'Medium' ? 'bg-amber-500/10 text-amber-500' : 'bg-green-500/10 text-green-500')
+                                }`}>
+                                  <AlertCircle size={18} />
+                                </div>
+                                <span className="text-sm font-medium text-slate-200">{issue.issue}</span>
                               </div>
-                              <div className="flex items-center gap-3">
-                                <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
-                                  issue.riskLevel === 'High' ? 'bg-red-500/10 border-red-500/20 text-red-400' : (issue.riskLevel === 'Medium' ? 'bg-amber-500/10 border-amber-500/20 text-amber-400' : 'bg-green-500/10 border-green-500/20 text-green-400')
+                              <div className="flex items-center gap-4">
+                                <span className={`text-[10px] px-2.5 py-1 rounded-full border font-bold ${
+                                  issue.riskLevel === 'High' ? 'bg-red-500/10 border-red-500/30 text-red-400' : (issue.riskLevel === 'Medium' ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' : 'bg-green-500/10 border-green-500/30 text-green-400')
                                 }`}>
                                   {issue.riskLevel === 'High' ? '高风险' : (issue.riskLevel === 'Medium' ? '中风险' : '低风险')}
                                 </span>
                                 <button 
                                   onClick={() => handleGetSuggestion(point.id, issue.id)}
                                   disabled={issue.isGeneratingSuggestion}
-                                  className="text-xs bg-indigo-600/10 text-indigo-400 px-3 py-1 rounded-lg border border-indigo-600/20 hover:bg-indigo-600 hover:text-white transition-all disabled:opacity-50"
+                                  className="text-xs bg-indigo-600/10 text-indigo-400 px-4 py-2 rounded-xl border border-indigo-600/30 hover:bg-indigo-600 hover:text-white transition-all disabled:opacity-50 font-bold"
                                 >
-                                  {issue.isGeneratingSuggestion ? 'AI 思考中...' : '查看优化建议'}
+                                  {issue.isGeneratingSuggestion ? 'AI 正在诊断...' : '优化建议'}
                                 </button>
                               </div>
                             </div>
                             {issue.suggestion && (
-                              <div className="mt-3 pt-3 border-t border-slate-800 text-xs text-slate-400 leading-relaxed bg-indigo-500/5 p-3 rounded-lg border border-indigo-500/10">
-                                <div className="font-semibold text-indigo-300 mb-1">AI 推荐优化方案:</div>
+                              <div className="mt-4 pt-4 border-t border-slate-800/50 text-sm text-slate-400 leading-relaxed bg-indigo-500/[0.03] p-4 rounded-xl border border-indigo-500/10 animate-in fade-in zoom-in-95 duration-300">
+                                <div className="flex items-center gap-2 font-bold text-indigo-300 mb-2">
+                                  <CheckCircle size={14} />
+                                  AI 交互设计方案：
+                                </div>
                                 {issue.suggestion}
                               </div>
                             )}
@@ -280,13 +378,13 @@ const App: React.FC = () => {
                     </div>
                   ))}
 
-                  <div className="flex justify-center pt-6">
+                  <div className="flex justify-center pt-10">
                     <button 
                       onClick={handleStartCompetitiveAnalysis}
-                      className="group flex items-center gap-3 bg-white text-slate-900 px-8 py-3 rounded-2xl font-bold hover:bg-indigo-50 transition-all shadow-xl shadow-white/5"
+                      className="group flex items-center gap-4 bg-white text-slate-900 px-10 py-4 rounded-2xl font-black hover:bg-indigo-50 transition-all shadow-2xl shadow-white/10"
                     >
-                      进入竞品分析环节
-                      <ChevronRight className="group-hover:translate-x-1 transition-transform" />
+                      前往竞品及市场分析
+                      <ChevronRight className="group-hover:translate-x-1.5 transition-transform" />
                     </button>
                   </div>
                 </div>
@@ -298,28 +396,33 @@ const App: React.FC = () => {
           {currentStage === WorkflowStage.COMPETITIVE_ANALYSIS && (
             <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
                {isListingCompetitors ? (
-                 <div className="flex flex-col items-center justify-center py-20 gap-4">
-                    <Loader2 className="animate-spin text-indigo-500" size={48} />
-                    <p className="text-slate-400 animate-pulse">正在扫描行业竞品及交互模式...</p>
+                 <div className="flex flex-col items-center justify-center py-32 gap-6">
+                    <Loader2 className="animate-spin text-indigo-500" size={64} />
+                    <div className="text-center">
+                      <p className="text-xl font-bold text-white mb-2">正在分析行业趋势</p>
+                      <p className="text-slate-500">检索与本项目功能高度匹配的标杆案例...</p>
+                    </div>
                  </div>
                ) : (
                  <>
                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                      {competitors.map((comp) => (
-                        <div key={comp.name} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col hover:border-indigo-500 transition-all">
-                          <div className="flex justify-between items-start mb-4">
+                        <div key={comp.name} className="bg-slate-900 border border-slate-800 rounded-3xl p-7 flex flex-col hover:border-indigo-500/50 transition-all group shadow-xl hover:shadow-indigo-500/10">
+                          <div className="flex justify-between items-start mb-6">
                             <div>
-                              <h4 className="text-xl font-bold text-white">{comp.name}</h4>
-                              <p className="text-xs text-indigo-400 font-medium uppercase tracking-wider">{comp.genre}</p>
+                              <h4 className="text-2xl font-black text-white group-hover:text-indigo-400 transition-colors">{comp.name}</h4>
+                              <p className="text-xs text-indigo-500/80 font-bold uppercase tracking-widest mt-1">{comp.genre}</p>
                             </div>
-                            <ImageIcon className="text-slate-700" />
+                            <div className="bg-slate-800 p-2.5 rounded-2xl">
+                              <ImageIcon className="text-slate-500" size={20} />
+                            </div>
                           </div>
                           
-                          <div className="flex-1 mb-6">
-                            <p className="text-xs text-slate-500 mb-2 uppercase font-bold tracking-tight">重点UI特色</p>
+                          <div className="flex-1 mb-8">
+                            <p className="text-[10px] text-slate-500 mb-3 uppercase font-black tracking-widest">核心交互特色</p>
                             <div className="flex flex-wrap gap-2">
                               {comp.keyFeatures.map(f => (
-                                <span key={f} className="text-[10px] bg-slate-800 border border-slate-700 text-slate-400 px-2 py-0.5 rounded-md">{f}</span>
+                                <span key={f} className="text-xs bg-slate-950 border border-slate-800 text-slate-400 px-3 py-1.5 rounded-xl font-medium">{f}</span>
                               ))}
                             </div>
                           </div>
@@ -327,13 +430,13 @@ const App: React.FC = () => {
                           <button 
                             onClick={() => handleDetailedCompetitorAnalysis(comp.name)}
                             disabled={comp.isAnalyzing}
-                            className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-sm font-medium transition-colors flex items-center justify-center gap-2"
+                            className="w-full py-3 bg-slate-800 hover:bg-indigo-600 text-white rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 border border-slate-700/50"
                           >
-                            {comp.isAnalyzing ? <Loader2 className="animate-spin" size={16} /> : '详细分析'}
+                            {comp.isAnalyzing ? <Loader2 className="animate-spin" size={18} /> : '详细分析'}
                           </button>
 
                           {comp.detailedAnalysis && (
-                            <div className="mt-4 p-4 bg-slate-950 rounded-xl border border-slate-800 text-xs text-slate-400 max-h-48 overflow-y-auto scrollbar-thin">
+                            <div className="mt-5 p-5 bg-slate-950 rounded-2xl border border-slate-800 text-xs text-slate-400 max-h-[500px] overflow-x-auto overflow-y-auto scrollbar-thin leading-relaxed animate-in fade-in slide-in-from-top-2 mono whitespace-pre">
                               {comp.detailedAnalysis}
                             </div>
                           )}
@@ -341,41 +444,43 @@ const App: React.FC = () => {
                      ))}
                    </div>
 
-                   <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden mt-10">
-                      <div className="p-4 border-b border-slate-800 bg-slate-900/50 flex justify-between items-center">
-                        <h4 className="font-semibold text-white flex items-center gap-2">
-                          <Target size={18} className="text-indigo-400" />
-                          行业洞察报告
+                   <section className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden mt-12 shadow-2xl">
+                      <div className="p-6 border-b border-slate-800 bg-slate-900/50 flex justify-between items-center">
+                        <h4 className="font-bold text-white flex items-center gap-3">
+                          <Target size={22} className="text-indigo-400" />
+                          深度市场调研问答
                         </h4>
-                        <button className="text-xs text-indigo-400 flex items-center gap-1 hover:underline">
-                          <Download size={14} /> 一键生成竞品总结报告
+                        <button className="text-xs bg-indigo-600/10 text-indigo-400 px-4 py-2 rounded-xl border border-indigo-600/30 hover:bg-indigo-600 hover:text-white transition-all font-bold flex items-center gap-2">
+                          <Download size={16} /> 一键导出竞品总结报告
                         </button>
                       </div>
-                      <div className="h-80 overflow-y-auto p-6 space-y-4 bg-slate-950/50">
+                      <div className="h-96 overflow-y-auto p-8 space-y-6 bg-slate-950/30">
                         {chatHistory.length === 0 ? (
-                          <div className="text-center text-slate-500 py-20 italic">
-                            暂无对话。您可以针对竞品报告进行提问或细化需求。
+                          <div className="flex flex-col items-center justify-center h-full text-slate-500 opacity-60">
+                            <Target size={48} className="mb-4" />
+                            <p className="italic font-medium">您可以针对以上竞品的具体表现进行追问，或咨询特定交互趋势。</p>
                           </div>
                         ) : (
                           chatHistory.map((msg, i) => (
                             <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                              <div className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm ${msg.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'}`}>
+                              <div className={`max-w-[75%] rounded-2xl px-5 py-3 text-sm leading-relaxed shadow-lg ${msg.role === 'user' ? 'bg-indigo-600 text-white font-medium' : 'bg-slate-800 text-slate-200 border border-slate-700'}`}>
                                 {msg.text}
                               </div>
                             </div>
                           ))
                         )}
                       </div>
-                      <div className="p-4 bg-slate-900 border-t border-slate-800 flex gap-2">
+                      <div className="p-6 bg-slate-900 border-t border-slate-800 flex gap-4">
                         <input 
                           type="text" 
                           value={chatInput}
                           onChange={(e) => setChatInput(e.target.value)}
-                          placeholder="输入自然语言对分析结果进行提问..."
-                          className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none"
+                          onKeyDown={(e) => e.key === 'Enter' && setChatInput('')}
+                          placeholder="例如：这三款游戏中，哪一个的 UI 动效表现最轻量化？"
+                          className="flex-1 bg-slate-950 border border-slate-800 rounded-2xl px-6 py-3.5 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-600"
                         />
-                        <button className="bg-indigo-600 p-2.5 rounded-xl hover:bg-indigo-500 text-white transition-colors">
-                          <Send size={18} />
+                        <button className="bg-indigo-600 p-4 rounded-2xl hover:bg-indigo-500 text-white transition-all shadow-lg shadow-indigo-900/40">
+                          <Send size={22} />
                         </button>
                       </div>
                    </section>
@@ -387,33 +492,48 @@ const App: React.FC = () => {
           {/* STAGE 3: INTERACTION PROTOTYPE */}
           {currentStage === WorkflowStage.INTERACTION_PROTOTYPE && (
             <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-               <div className="flex justify-between items-center">
-                  <p className="text-slate-400 max-w-lg">基于策划文档和竞品分析，自动生成低保真交互结构原型方案。</p>
+               <div className="flex justify-between items-center bg-slate-900/50 p-6 rounded-3xl border border-slate-800 shadow-xl">
+                  <div className="max-w-xl">
+                    <h3 className="text-xl font-bold text-white mb-2">自动交互布局引擎</h3>
+                    <p className="text-slate-400 text-sm">基于策划文档的功能描述，自动排布核心 UI 组件位置及层级关系。</p>
+                  </div>
                   <button 
                     onClick={handleGeneratePrototype}
                     disabled={isGeneratingPrototype}
-                    className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-2.5 rounded-xl font-medium flex items-center gap-2 transition-all shadow-lg"
+                    className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-3.5 rounded-2xl font-black flex items-center gap-3 transition-all shadow-xl shadow-indigo-900/40 disabled:opacity-50"
                   >
-                    {isGeneratingPrototype ? <Loader2 className="animate-spin" size={20} /> : <Plus size={20} />}
-                    生成交互原型
+                    {isGeneratingPrototype ? (
+                      <>
+                        <Loader2 className="animate-spin" size={22} />
+                        <span>演算布局中...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={22} />
+                        <span>生成交互原型</span>
+                      </>
+                    )}
                   </button>
                </div>
 
-               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+               <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
                   {prototypes.length > 0 ? prototypes.map((screen, idx) => (
-                    <div key={idx} className="bg-slate-900 rounded-2xl border border-slate-800 p-6 flex flex-col">
-                      <div className="flex justify-between items-center mb-6">
-                        <h4 className="font-bold text-white uppercase tracking-wider">{screen.name}</h4>
+                    <div key={idx} className="bg-slate-900 rounded-3xl border border-slate-800 p-8 flex flex-col shadow-2xl group hover:border-indigo-500/30 transition-all">
+                      <div className="flex justify-between items-center mb-8">
+                        <div>
+                          <h4 className="text-lg font-black text-white uppercase tracking-tighter">{screen.name}</h4>
+                          <p className="text-[10px] text-slate-500 font-bold">WIREFRAME v1.0</p>
+                        </div>
                         <div className="flex gap-2">
-                           <button className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><Download size={16}/></button>
+                           <button className="p-2.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white transition-colors"><Download size={20}/></button>
                         </div>
                       </div>
                       
-                      <div className="relative aspect-video bg-slate-950 border border-slate-800 rounded-xl overflow-hidden pattern-dots">
+                      <div className="relative aspect-video bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden pattern-dots group-hover:border-indigo-500/20 transition-all shadow-inner">
                         {screen.elements.map((el, i) => (
                           <div 
                             key={i}
-                            className="absolute border border-indigo-500/50 bg-indigo-500/10 rounded flex items-center justify-center overflow-hidden"
+                            className="absolute border-2 border-indigo-500/40 bg-indigo-500/10 rounded-lg flex items-center justify-center overflow-hidden shadow-lg backdrop-blur-[2px]"
                             style={{
                               left: `${el.position.x}%`,
                               top: `${el.position.y}%`,
@@ -421,21 +541,27 @@ const App: React.FC = () => {
                               height: `${el.position.h}%`,
                             }}
                           >
-                            <span className="text-[10px] text-indigo-300 font-mono whitespace-nowrap px-1">{el.label}</span>
+                            <span className="text-[10px] text-indigo-200 font-black whitespace-nowrap px-2 tracking-tighter uppercase">{el.label}</span>
                           </div>
                         ))}
                       </div>
 
-                      <div className="mt-6 flex flex-wrap gap-2">
-                         {screen.elements.filter(e => e.type === 'button').map((e, i) => (
-                           <span key={i} className="text-[10px] px-2 py-1 rounded-md bg-indigo-600/20 text-indigo-400 border border-indigo-600/30">事件: {e.label}</span>
-                         ))}
+                      <div className="mt-8">
+                         <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-4">交互响应节点</p>
+                         <div className="flex flex-wrap gap-2">
+                           {screen.elements.filter(e => e.type === 'button').map((e, i) => (
+                             <span key={i} className="text-xs px-4 py-2 rounded-xl bg-indigo-600/10 text-indigo-400 border border-indigo-600/20 font-bold">触发: {e.label}</span>
+                           ))}
+                         </div>
                       </div>
                     </div>
                   )) : (
-                    <div className="lg:col-span-2 flex flex-col items-center justify-center py-32 bg-slate-900/50 rounded-2xl border-2 border-dashed border-slate-800">
-                        <Layers size={48} className="text-slate-700 mb-4" />
-                        <p className="text-slate-500">暂无原型，点击上方按钮开始生成。</p>
+                    <div className="lg:col-span-2 flex flex-col items-center justify-center py-40 bg-slate-900/30 rounded-3xl border-2 border-dashed border-slate-800 opacity-80">
+                        <div className="bg-slate-800 p-6 rounded-full mb-6">
+                          <Layers size={56} className="text-slate-600" />
+                        </div>
+                        <p className="text-slate-500 font-bold text-lg">暂无可用原型方案</p>
+                        <p className="text-slate-600 text-sm mt-1">请先完成策划文档分析，或点击上方按钮直接生成。</p>
                     </div>
                   )}
                </div>
@@ -445,20 +571,31 @@ const App: React.FC = () => {
           {/* STAGE 4: USABILITY ASSESSMENT */}
           {currentStage === WorkflowStage.USABILITY_ASSESSMENT && (
             <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                  <div className="bg-slate-900 rounded-2xl border border-slate-800 p-6">
-                    <h4 className="font-bold text-white mb-4">上传界面截图</h4>
+               <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+                  <div className="bg-slate-900 rounded-3xl border border-slate-800 p-8 shadow-2xl">
+                    <h4 className="text-xl font-bold text-white mb-6 flex items-center gap-3">
+                      <ImageIcon className="text-indigo-400" />
+                      待测界面上载
+                    </h4>
                     <div 
                       onClick={() => fileInputRef.current?.click()}
-                      className="group relative aspect-video bg-slate-950 border-2 border-dashed border-slate-800 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:border-indigo-500 transition-colors"
+                      className="group relative aspect-video bg-slate-950 border-2 border-dashed border-slate-800 rounded-2xl flex flex-col items-center justify-center cursor-pointer hover:border-indigo-500/50 transition-all overflow-hidden shadow-inner"
                     >
                       {usabilityImage ? (
-                        <img src={usabilityImage} className="w-full h-full object-contain rounded-xl p-2" />
+                        <div className="relative w-full h-full p-2 group">
+                          <img src={usabilityImage} className="w-full h-full object-contain rounded-xl" />
+                          <div className="absolute inset-0 bg-slate-950/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                            <Upload className="text-white" size={32} />
+                          </div>
+                        </div>
                       ) : (
-                        <>
-                          <Upload size={32} className="text-slate-600 mb-3 group-hover:text-indigo-400" />
-                          <p className="text-sm text-slate-500">点击上传 UI 界面截图 (PNG/JPG)</p>
-                        </>
+                        <div className="text-center p-10">
+                          <div className="bg-slate-900 w-16 h-16 rounded-3xl flex items-center justify-center mx-auto mb-6 group-hover:bg-indigo-600 transition-colors">
+                            <Upload size={32} className="text-slate-500 group-hover:text-white" />
+                          </div>
+                          <p className="text-base font-bold text-slate-300">点击或拖拽上传 UI 界面截图</p>
+                          <p className="text-xs text-slate-600 mt-2">支持 PNG / JPG / WebP，建议分辨率 1920x1080 以上</p>
+                        </div>
                       )}
                       <input 
                         type="file" 
@@ -468,28 +605,41 @@ const App: React.FC = () => {
                         accept="image/*"
                       />
                     </div>
-                    <div className="mt-6">
+                    <div className="mt-8">
                       <button 
                         onClick={handleAssessUsability}
                         disabled={!usabilityImage || isAssessing}
-                        className="w-full bg-indigo-600 hover:bg-indigo-500 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+                        className="w-full bg-indigo-600 hover:bg-indigo-500 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-3 transition-all shadow-xl shadow-indigo-900/40 disabled:opacity-50"
                       >
-                        {isAssessing ? <Loader2 className="animate-spin" size={20} /> : <CheckCircle size={20} />}
-                        开始界面可用性及落地评估
+                        {isAssessing ? (
+                          <>
+                            <Loader2 className="animate-spin" size={24} />
+                            <span>AI 视觉引擎深度扫描中...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle size={24} />
+                            <span>开始全维度可用性审计</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
 
-                  <div className="bg-slate-900 rounded-2xl border border-slate-800 p-6">
-                    <h4 className="font-bold text-white mb-4">评估报告</h4>
+                  <div className="bg-slate-900 rounded-3xl border border-slate-800 p-8 shadow-2xl">
+                    <h4 className="text-xl font-bold text-white mb-6 flex items-center gap-3">
+                      <FileText className="text-indigo-400" />
+                      视觉与可用性审计报告
+                    </h4>
                     {usabilityReport ? (
-                      <div className="bg-slate-950 p-6 rounded-xl border border-slate-800 text-sm text-slate-300 h-[380px] overflow-y-auto whitespace-pre-wrap leading-relaxed">
+                      <div className="bg-slate-950 p-7 rounded-2xl border border-slate-800 text-sm text-slate-300 h-[420px] overflow-y-auto whitespace-pre-wrap leading-relaxed custom-scrollbar animate-in fade-in slide-in-from-right-4">
                         {usabilityReport}
                       </div>
                     ) : (
-                      <div className="h-[380px] flex flex-col items-center justify-center text-slate-500 italic text-sm text-center">
-                        <AlertCircle className="mb-2" />
-                        评估结果将在此处显示。
+                      <div className="h-[420px] flex flex-col items-center justify-center text-slate-500 bg-slate-950/50 rounded-2xl border border-slate-800/50">
+                        <AlertCircle className="mb-4 opacity-40" size={48} />
+                        <p className="font-bold text-base">等待诊断数据...</p>
+                        <p className="text-xs text-slate-600 mt-2">请在左侧上传界面后，点击“开始审计”按钮。</p>
                       </div>
                     )}
                   </div>
@@ -500,48 +650,67 @@ const App: React.FC = () => {
           {/* STAGE 5: STYLE REFERENCE */}
           {currentStage === WorkflowStage.STYLE_REFERENCE && (
             <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-               <div className="bg-slate-900 rounded-2xl border border-slate-800 p-6">
-                  <h4 className="font-bold text-white mb-6">视觉与动效参考生成</h4>
+               <div className="bg-slate-900 rounded-3xl border border-slate-800 p-10 shadow-2xl">
+                  <h4 className="text-2xl font-black text-white mb-8 flex items-center gap-4">
+                    <Palette className="text-indigo-500" size={32} />
+                    视觉风格与动效生成
+                  </h4>
                   <div className="flex gap-4">
                     <input 
                       type="text" 
                       value={styleTheme}
                       onChange={(e) => setStyleTheme(e.target.value)}
-                      placeholder="描述您的游戏视觉主题..."
-                      className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white focus:ring-1 focus:ring-indigo-500 outline-none"
+                      placeholder="例如：极简白风格，带有半透明玻璃拟态的魔幻 RPG..."
+                      className="flex-1 bg-slate-950 border border-slate-800 rounded-2xl px-6 py-4 text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-700 font-medium"
                     />
                     <button 
                       onClick={handleGenerateStyle}
                       disabled={isGeneratingStyle}
-                      className="bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-3 rounded-xl font-bold flex items-center gap-2 shadow-lg shadow-indigo-900/20 disabled:opacity-50"
+                      className="bg-indigo-600 hover:bg-indigo-500 text-white px-10 py-4 rounded-2xl font-black flex items-center gap-3 shadow-2xl shadow-indigo-900/50 transition-all disabled:opacity-50"
                     >
-                      {isGeneratingStyle ? <Loader2 className="animate-spin" size={20} /> : <Palette size={20} />}
-                      生成风格参考图
+                      {isGeneratingStyle ? (
+                        <>
+                          <Loader2 className="animate-spin" size={24} />
+                          <span>构思视觉方案...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Palette size={24} />
+                          <span>生成风格参考</span>
+                        </>
+                      )}
                     </button>
                   </div>
 
-                  <div className="mt-10">
+                  <div className="mt-12">
                     {isGeneratingStyle ? (
-                       <div className="aspect-video w-full rounded-2xl bg-slate-950 border border-slate-800 flex flex-col items-center justify-center text-center">
-                          <Loader2 className="animate-spin text-indigo-500 mb-4" size={48} />
-                          <p className="text-slate-400">正在生成视觉情绪板和UI动效参考...</p>
+                       <div className="aspect-video w-full rounded-3xl bg-slate-950 border border-slate-800 flex flex-col items-center justify-center text-center shadow-inner">
+                          <Loader2 className="animate-spin text-indigo-500 mb-6" size={64} />
+                          <div className="space-y-2">
+                            <p className="text-xl font-bold text-white">正在合成视觉情绪板</p>
+                            <p className="text-slate-500 max-w-sm mx-auto">AI 正在根据主题描述，自动匹配色彩空间、字体层级以及核心组件动效趋势...</p>
+                          </div>
                        </div>
                     ) : styleImage ? (
-                      <div className="group relative aspect-video w-full rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden shadow-2xl">
-                        <img src={styleImage} className="w-full h-full object-cover" />
-                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent opacity-0 group-hover:opacity-100 transition-opacity p-8 flex items-end">
+                      <div className="group relative aspect-video w-full rounded-3xl bg-slate-950 border border-slate-800 overflow-hidden shadow-2xl animate-in zoom-in-95 duration-500">
+                        <img src={styleImage} className="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 opacity-0 group-hover:opacity-100 transition-all duration-500 p-10 flex items-end">
                            <div className="flex-1">
-                              <h5 className="text-xl font-bold text-white">主题: {styleTheme}</h5>
-                              <p className="text-slate-300 text-sm">AI 生成的视觉方向参考</p>
+                              <span className="text-xs bg-indigo-600 text-white px-3 py-1 rounded-full font-bold mb-3 inline-block">AI VISUAL CONCEPT</span>
+                              <h5 className="text-3xl font-black text-white mb-2">主题：{styleTheme}</h5>
+                              <p className="text-slate-300 font-medium opacity-80">AI 推荐的 UI 设计语言及核心组件动效灵感</p>
                            </div>
-                           <button className="bg-white/10 hover:bg-white/20 backdrop-blur-md text-white p-3 rounded-xl border border-white/20">
-                              <Download size={24} />
+                           <button className="bg-white/10 hover:bg-white/20 backdrop-blur-xl text-white p-5 rounded-3xl border border-white/20 shadow-2xl transition-all hover:scale-110 active:scale-95">
+                              <Download size={32} />
                            </button>
                         </div>
                       </div>
                     ) : (
-                      <div className="aspect-video w-full rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-600 italic">
-                         输入主题并点击生成，获取 AI 视觉灵感。
+                      <div className="aspect-video w-full rounded-3xl bg-slate-950 border border-slate-800 flex flex-col items-center justify-center text-slate-700 italic shadow-inner group cursor-pointer hover:border-indigo-500/20 transition-all" onClick={() => handleGenerateStyle()}>
+                         <div className="bg-slate-900 p-8 rounded-full mb-6 group-hover:bg-indigo-600/10 transition-colors">
+                           <Palette size={64} className="opacity-20 group-hover:opacity-100 transition-opacity" />
+                         </div>
+                         <p className="text-xl font-bold opacity-40">点击或输入主题开始生成视觉参考</p>
                       </div>
                     )}
                   </div>

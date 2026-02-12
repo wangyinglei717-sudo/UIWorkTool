@@ -102,8 +102,16 @@ export const analyzeCompetitorFeature = async (competitorName: string, features:
   const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
-    contents: `对游戏 "${competitorName}" 进行详细的UI/UX分析，特别关注这些功能: ${features.join(', ')}。
-    分析其布局模式、交互范式以及其优缺点。请使用中文返回。`,
+    contents: `请对游戏 "${competitorName}" 的以下功能进行深度 UI/UX 竞品分析：${features.join(', ')}。
+    
+    请严格按照以下五个维度进行对比分析，并输出结构化的 Markdown 报告（优先使用表格）：
+    1. **交互路径**：竞品的操作步骤是怎样的？（简述步骤）
+    2. **布局模式**：竞品采用了什么样的导航结构和页面布局？
+    3. **亮点提取**：有哪些微交互或体验细节做得特别好？
+    4. **缺点/痛点**：用户在使用竞品该功能时可能遇到的摩擦点是什么？
+    5. **借鉴建议**：基于以上分析，我们的设计应该如何差异化或优化？
+    
+    请使用中文返回。`,
   });
   return response.text || "无法获取分析数据。";
 };
