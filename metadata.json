@@ -1,0 +1,7 @@
+{
+  "name": "游戏UI交互设计工作台",
+  "description": "一套完整的游戏UI/UX设计工作流工具，涵盖文档分析、竞品研究、原型方案、可用性评估及视觉参考。",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
