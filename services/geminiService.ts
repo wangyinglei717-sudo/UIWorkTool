@@ -2,9 +2,20 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { GDDPoint, Competitor, PrototypeScreen } from "../types";
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || '' });
+// 使用辅助函数安全获取 API Key
+const getApiKey = (): string => {
+  try {
+    return process.env.API_KEY || '';
+  } catch (e) {
+    return '';
+  }
+};
+
+// 封装 AI 实例获取，确保每次调用都能拿到最新的配置
+const getAIInstance = () => new GoogleGenAI({ apiKey: getApiKey() });
 
 export const analyzeGDD = async (text: string): Promise<GDDPoint[]> => {
+  const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
     contents: `分析以下游戏策划文档(GDD)片段。
@@ -52,6 +63,7 @@ export const analyzeGDD = async (text: string): Promise<GDDPoint[]> => {
 };
 
 export const getOptimizationSuggestion = async (issue: string): Promise<string> => {
+  const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
     contents: `针对以下游戏UI/UX交互问题: "${issue}"，提供一个简洁的交互设计优化建议。侧重于可用性、清晰度和开发可行性。请使用中文回复。`,
@@ -60,6 +72,7 @@ export const getOptimizationSuggestion = async (issue: string): Promise<string> 
 };
 
 export const listCompetitors = async (gddSummary: string): Promise<Competitor[]> => {
+  const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
     contents: `根据这些游戏功能: "${gddSummary}"，列出3-4个相关的头部竞品游戏。
@@ -86,6 +99,7 @@ export const listCompetitors = async (gddSummary: string): Promise<Competitor[]>
 };
 
 export const analyzeCompetitorFeature = async (competitorName: string, features: string[]): Promise<string> => {
+  const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
     contents: `对游戏 "${competitorName}" 进行详细的UI/UX分析，特别关注这些功能: ${features.join(', ')}。
@@ -95,6 +109,7 @@ export const analyzeCompetitorFeature = async (competitorName: string, features:
 };
 
 export const generatePrototype = async (gddPoints: GDDPoint[]): Promise<PrototypeScreen[]> => {
+  const ai = getAIInstance();
   const summary = gddPoints.map(p => p.title).join(', ');
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
@@ -137,6 +152,7 @@ export const generatePrototype = async (gddPoints: GDDPoint[]): Promise<Prototyp
 };
 
 export const assessUsability = async (imageBase64: string): Promise<string> => {
+  const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
     contents: {
@@ -150,6 +166,7 @@ export const assessUsability = async (imageBase64: string): Promise<string> => {
 };
 
 export const generateStyleReference = async (theme: string): Promise<string> => {
+  const ai = getAIInstance();
   const response = await ai.models.generateContent({
     model: 'gemini-2.5-flash-image',
     contents: {

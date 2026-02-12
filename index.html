@@ -12,6 +12,7 @@
             font-family: 'Inter', "Microsoft YaHei", sans-serif;
             background-color: #0f172a;
             color: #f8fafc;
+            margin: 0;
         }
         .mono {
             font-family: 'JetBrains+Mono', monospace;
@@ -29,6 +30,9 @@
         ::-webkit-scrollbar-thumb:hover {
             background: #475569;
         }
+        #root {
+            height: 100vh;
+        }
     </style>
 <script type="importmap">
 {
@@ -44,5 +48,7 @@
 </head>
 <body>
     <div id="root"></div>
+    <!-- 明确引入入口文件，修复部分平台不自动加载的问题 -->
+    <script type="module" src="index.tsx"></script>
 </body>
 </html>
