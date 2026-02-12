@@ -55,12 +55,22 @@ const App: React.FC = () => {
   const handleAnalyzeGDD = async () => {
     if (!gddText.trim()) return;
     setIsAnalyzing(true);
+    
+    // 预处理：清理文本，移除可能导致 API 错误的不可见字符，并限制长度以防超出负载
+    const cleanedText = gddText
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
+      .slice(0, 40000); // 截断过长文档以防 Vercel/API 负载超时或大小限制
+
     try {
-      const results = await gemini.analyzeGDD(gddText);
-      setGddPoints(results);
+      const results = await gemini.analyzeGDD(cleanedText);
+      if (results && results.length > 0) {
+        setGddPoints(results);
+      } else {
+        alert("未能从文档中解析出明确的功能点，请尝试提供更具体的策划描述。");
+      }
     } catch (error) {
-      console.error("分析失败:", error);
-      alert("分析过程中出现错误，请检查网络或稍后再试。");
+      console.error("Gemini Analysis Error:", error);
+      alert("分析过程中出现错误。可能是由于文档内容过多或网络不稳定。建议缩减内容长度后再试。");
     } finally {
       setIsAnalyzing(false);
     }
@@ -75,27 +85,33 @@ const App: React.FC = () => {
       try {
         const arrayBuffer = await file.arrayBuffer();
         const result = await mammoth.extractRawText({ arrayBuffer });
-        setGddText(result.value);
+        // 清理 mammoth 提取文本中可能存在的异常空白字符
+        const extractedText = result.value.trim();
+        if (!extractedText) {
+          alert("未能从该 Word 文档中提取到文字内容。");
+          return;
+        }
+        setGddText(extractedText);
       } catch (err) {
         console.error("Word 文件解析失败:", err);
-        alert("Word (.docx) 文件解析失败，请检查文件是否损坏，或尝试直接复制文字内容。");
+        alert("Word (.docx) 文件解析失败。请确保文件未加密，或尝试将其内容复制粘贴到文本框。");
       }
     } 
     // 处理旧版 .doc 文件
     else if (file.name.toLowerCase().endsWith('.doc')) {
-      alert("暂不支持旧版 .doc 格式，请将其另存为 .docx 格式后再行导入，或直接复制文字内容。");
+      alert("暂不支持旧版 .doc 格式，请将其另存为 .docx 格式后再行导入。");
     }
     // 处理纯文本文件 (.txt, .md)
     else {
       const reader = new FileReader();
       reader.onload = (event) => {
-        const text = event.target?.result as string;
+        const text = (event.target?.result as string).trim();
         setGddText(text);
       };
       reader.readAsText(file);
     }
     
-    // 重置 input 以便下次选择同一文件时触发 change
+    // 重置 input
     if (gddFileInputRef.current) gddFileInputRef.current.value = '';
   };
 
@@ -295,7 +311,7 @@ const App: React.FC = () => {
                   />
                   <div className="mt-6 flex justify-between items-center">
                     <p className="text-xs text-slate-500 italic">
-                      支持 .docx, .txt, .md。已集成解析引擎修复二进制乱码问题。
+                      支持 .docx, .txt, .md。建议上传清晰的功能描述。
                     </p>
                     <button 
                       onClick={handleAnalyzeGDD}
