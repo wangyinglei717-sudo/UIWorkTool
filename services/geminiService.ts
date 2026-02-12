@@ -1,6 +1,6 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
-import { GDDPoint, Competitor, PrototypeScreen } from "../types";
+import { GDDPoint, Competitor } from "../types";
 
 // 使用辅助函数安全获取 API Key
 const getApiKey = (): string => {
@@ -16,7 +16,6 @@ const getAIInstance = () => new GoogleGenAI({ apiKey: getApiKey() });
 
 export const analyzeGDD = async (text: string): Promise<GDDPoint[]> => {
   const ai = getAIInstance();
-  // 使用 gemini-3-pro-preview 应对复杂推理任务，提升 JSON 返回的稳定性
   const response = await ai.models.generateContent({
     model: 'gemini-3-pro-preview',
     contents: `你是一个资深游戏交互设计师，请深度分析以下游戏策划文档(GDD)片段：
@@ -29,7 +28,6 @@ export const analyzeGDD = async (text: string): Promise<GDDPoint[]> => {
     ${text}`,
     config: {
       responseMimeType: "application/json",
-      // 设置较高的 Token 限制，防止大型 JSON 被截断导致解析错误
       maxOutputTokens: 4096,
       responseSchema: {
         type: Type.ARRAY,
@@ -60,13 +58,11 @@ export const analyzeGDD = async (text: string): Promise<GDDPoint[]> => {
 
   try {
     const responseText = response.text || '[]';
-    // 移除可能存在的 Markdown 代码块标记（防御性处理）
     const jsonStr = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
     return JSON.parse(jsonStr);
   } catch (e) {
     console.error("Failed to parse GDD analysis response:", e);
-    // 如果解析失败，尝试返回一个更基础的结构或抛出更清晰的错误
-    throw new Error("AI 返回数据格式异常，请尝试精简文档内容后重试。");
+    throw new Error("AI 返回数据格式异常，请尝试精简文档内容后重试.");
   }
 };
 
@@ -127,52 +123,6 @@ export const analyzeCompetitorFeature = async (competitorName: string, features:
   return response.text || "详细分析数据获取失败。";
 };
 
-export const generatePrototype = async (gddPoints: GDDPoint[]): Promise<PrototypeScreen[]> => {
-  const ai = getAIInstance();
-  const summary = gddPoints.map(p => p.title).join(', ');
-  const response = await ai.models.generateContent({
-    model: 'gemini-3-flash-preview',
-    contents: `基于这些策划功能模块: ${summary}，设计2个核心界面的交互原型布局方案。
-    返回包含组件相对坐标和尺寸的JSON。元素名称请使用中文。`,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            name: { type: Type.STRING, description: "界面名称" },
-            elements: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  type: { type: Type.STRING },
-                  label: { type: Type.STRING },
-                  position: {
-                    type: Type.OBJECT,
-                    properties: {
-                      x: { type: Type.NUMBER },
-                      y: { type: Type.NUMBER },
-                      w: { type: Type.NUMBER },
-                      h: { type: Type.NUMBER }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  });
-  try {
-    return JSON.parse(response.text || '[]');
-  } catch (e) {
-    return [];
-  }
-};
-
 export const assessUsability = async (imageBase64: string): Promise<string> => {
   const ai = getAIInstance();
   const response = await ai.models.generateContent({
@@ -187,12 +137,38 @@ export const assessUsability = async (imageBase64: string): Promise<string> => {
   return response.text || "可用性评估任务超时或失败。";
 };
 
-export const generateStyleReference = async (theme: string): Promise<string> => {
+/**
+ * 视觉动效参考生成：现在结合 GDD 文本和 交互贴图
+ */
+export const generateStyleReference = async (theme: string, gddContext?: string, layoutImageBase64?: string): Promise<string> => {
   const ai = getAIInstance();
+  
+  // 构造增强提示词
+  let prompt = `A professional game UI/UX style guide board and key visual concept. Theme: ${theme}. `;
+  
+  if (gddContext) {
+    prompt += `Incorporate the following functional context from the game design document: "${gddContext.slice(0, 500)}". `;
+  }
+  
+  prompt += `Focus on: High-fidelity layout, motion design hints, typography system, state transitions, high contrast, cinematic lighting, 8k resolution. `;
+
+  const parts: any[] = [{ text: prompt }];
+
+  // 如果提供了交互贴图，将其作为视觉布局的参考
+  if (layoutImageBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: 'image/png',
+        data: layoutImageBase64
+      }
+    });
+    parts.push({ text: "Use the attached UI screenshot as a structural layout reference but reimagine it with the specified theme and high-end visual effects." });
+  }
+
   const response = await ai.models.generateContent({
     model: 'gemini-2.5-flash-image',
     contents: {
-      parts: [{ text: `A professional game UI/UX style guide board for a ${theme} game. Clean layout, typography system, state transitions (normal, hover, active), high contrast, cinematic lighting, 8k resolution, flat or skeuomorphic elements as requested.` }]
+      parts: parts
     },
     config: {
         imageConfig: {

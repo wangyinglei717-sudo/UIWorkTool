@@ -2,7 +2,6 @@
 export enum WorkflowStage {
   GDD_ANALYSIS = 'GDD_ANALYSIS',
   COMPETITIVE_ANALYSIS = 'COMPETITIVE_ANALYSIS',
-  INTERACTION_PROTOTYPE = 'INTERACTION_PROTOTYPE',
   USABILITY_ASSESSMENT = 'USABILITY_ASSESSMENT',
   STYLE_REFERENCE = 'STYLE_REFERENCE'
 }
@@ -28,15 +27,4 @@ export interface Competitor {
   keyFeatures: string[];
   detailedAnalysis?: string;
   isAnalyzing?: boolean;
-}
-
-export interface PrototypeElement {
-  type: 'button' | 'panel' | 'list' | 'icon' | 'label';
-  label: string;
-  position: { x: number; y: number; w: number; h: number };
-}
-
-export interface PrototypeScreen {
-  name: string;
-  elements: PrototypeElement[];
 }
